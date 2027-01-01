@@ -184,39 +184,92 @@ struct SearchView: View {
     @State private var pages: [Source: Int] = [:]
     @State private var more = Set<Source>()
     @State private var loadingMore = false
+    @State private var albumMode = false
+    @State private var albums: [Source: [Album]] = [:]
+    @State private var albumFailed = Set<Source>()
+    @State private var albumPages: [Source: Int] = [:]
+    @State private var albumMore = Set<Source>()
     @State private var requestID = UUID()
     private var rows: [Track] {
         if let filter { return results[filter] ?? [] }
         return Source.online.flatMap { results[$0] ?? [] }
     }
+    private var albumRows: [Album] {
+        if let filter { return albums[filter] ?? [] }
+        return Catalog.albumSources.flatMap { albums[$0] ?? [] }
+    }
     var body: some View {
         let songs = rows
         ScrollView {
             LazyVStack(spacing: 15) {
+                Picker("类型", selection: $albumMode) {
+                    Text("歌曲").tag(false)
+                    Text("专辑").tag(true)
+                }.pickerStyle(.segmented)
+                    .onChange(of: albumMode) { _ in filter = nil }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
                         chip(nil)
-                        ForEach(Source.online) { source in chip(source) }
+                        ForEach(albumMode ? Catalog.albumSources : Source.online) { source in chip(source) }
                     }
                 }
-                if !query.isEmpty {
-                    if let filter, failed.contains(filter) {
-                        Button("该音源暂时连接失败，点此重试") { requestID = UUID() }
-                    } else if results.count + failed.count < Source.online.count { ProgressView() }
-                    else if songs.isEmpty { Button("没有找到歌曲，重新搜索") { requestID = UUID() } }
-                }
-                ForEach(songs) { song in SongRow(song: song, queue: songs, search: true) }
-                if canLoadMore {
-                    Button(loadingMore ? "正在加载…" : "加载更多结果") {
-                        Task { await loadMore() }
-                    }.disabled(loadingMore).padding(.vertical, 6)
+                if albumMode {
+                    if !query.isEmpty {
+                        if let filter, albumFailed.contains(filter) {
+                            Button("该音源暂时连接失败，点此重试") { requestID = UUID() }
+                        } else if albums.count + albumFailed.count < Catalog.albumSources.count { ProgressView() }
+                        else if albumRows.isEmpty { Button("没有找到专辑，重新搜索") { requestID = UUID() } }
+                    }
+                    ForEach(albumRows) { album in AlbumRow(album: album) }
+                    if canLoadMoreAlbums {
+                        Button(loadingMore ? "正在加载…" : "加载更多专辑") {
+                            Task { await loadMoreAlbums() }
+                        }.disabled(loadingMore).padding(.vertical, 6)
+                    }
+                } else {
+                    if !query.isEmpty {
+                        if let filter, failed.contains(filter) {
+                            Button("该音源暂时连接失败，点此重试") { requestID = UUID() }
+                        } else if results.count + failed.count < Source.online.count { ProgressView() }
+                        else if songs.isEmpty { Button("没有找到歌曲，重新搜索") { requestID = UUID() } }
+                    }
+                    ForEach(songs) { song in SongRow(song: song, queue: songs, search: true) }
+                    if canLoadMore {
+                        Button(loadingMore ? "正在加载…" : "加载更多结果") {
+                            Task { await loadMore() }
+                        }.disabled(loadingMore).padding(.vertical, 6)
+                    }
                 }
             }.padding(.horizontal, 18).padding(.vertical, 10)
         }.navigationTitle("搜索").navigationBarTitleDisplayMode(.inline)
             .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "歌曲或歌手")
             .onSubmit(of: .search) { query = text.trim; requestID = UUID() }
-            .task(id: requestID) {
+            .task(id: requestID.uuidString + (albumMode ? "-album" : "-song")) {
                 let term = query
+                if albumMode {
+                    albums.removeAll()
+                    albumFailed.removeAll()
+                    albumPages.removeAll()
+                    albumMore.removeAll()
+                    guard !term.isEmpty else { return }
+                    await withTaskGroup(of: (Source, [Album]?, Bool).self) { group in
+                        for source in Catalog.albumSources {
+                            group.addTask {
+                                let page = try? await Catalog.searchAlbums(source, term, page: 0)
+                                return (source, page?.albums, page?.hasMore ?? false)
+                            }
+                        }
+                        for await (source, found, hasMore) in group {
+                            guard !Task.isCancelled else { return }
+                            if let found {
+                                albums[source] = found
+                                albumPages[source] = 1
+                                if hasMore { albumMore.insert(source) }
+                            } else { albumFailed.insert(source) }
+                        }
+                    }
+                    return
+                }
                 results.removeAll()
                 failed.removeAll()
                 pages.removeAll()
@@ -271,10 +324,102 @@ struct SearchView: View {
         }
     }
 
+    private var canLoadMoreAlbums: Bool {
+        guard !query.isEmpty, albums.count + albumFailed.count >= Catalog.albumSources.count else { return false }
+        if let filter { return albumMore.contains(filter) }
+        return !albumMore.isEmpty
+    }
+
+    private func loadMoreAlbums() async {
+        guard !loadingMore, canLoadMoreAlbums else { return }
+        loadingMore = true
+        defer { loadingMore = false }
+        let term = query
+        let targets = filter.map { [$0] } ?? Catalog.albumSources.filter { albumMore.contains($0) }
+        await withTaskGroup(of: (Source, [Album]?, Bool).self) { group in
+            for source in targets {
+                let page = albumPages[source] ?? 1
+                group.addTask {
+                    let result = try? await Catalog.searchAlbums(source, term, page: page)
+                    return (source, result?.albums, result?.hasMore ?? true)
+                }
+            }
+            for await (source, found, hasMore) in group {
+                guard term == query else { return }
+                if let found {
+                    var seen = Set((albums[source] ?? []).map(\.id))
+                    albums[source] = (albums[source] ?? []) + found.filter { seen.insert($0.id).inserted }
+                    albumPages[source] = (albumPages[source] ?? 1) + 1
+                    if hasMore && !found.isEmpty { albumMore.insert(source) } else { albumMore.remove(source) }
+                }
+            }
+        }
+    }
+
     private func chip(_ source: Source?) -> some View {
         Button(source?.rawValue ?? "全部") { filter = source }
             .font(.subheadline.weight(.medium)).padding(.horizontal, 14).padding(.vertical, 8)
             .foregroundStyle(source == filter ? Color.white : Color.jade)
             .background(source == filter ? Color.jade : Color.mintWash, in: Capsule())
+    }
+}
+
+struct AlbumRow: View {
+    let album: Album
+    var body: some View {
+        NavigationLink { AlbumView(album: album) } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    Color.mintWash
+                    Image(systemName: "opticaldisc").font(.system(size: 22)).foregroundStyle(Color.jade)
+                    if !album.cover.isEmpty {
+                        AsyncImage(url: URL(string: album.cover)) { phase in
+                            if let image = phase.image { image.resizable().aspectRatio(contentMode: .fill) }
+                        }
+                    }
+                }.frame(width: 56, height: 56)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(album.title).font(.body.weight(.medium))
+                    Text(album.source.rawValue + " · " + album.artist + (album.count > 0 ? " · \(album.count) 首" : ""))
+                        .font(.caption).foregroundStyle(.secondary)
+                }.lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+}
+
+struct AlbumView: View {
+    let album: Album
+    @EnvironmentObject var player: Player
+    @State private var tracks: [Track] = []
+    @State private var failed = false
+    @State private var requestID = UUID()
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 15) {
+                if tracks.isEmpty && !failed { ProgressView() }
+                if failed {
+                    Button("专辑加载失败，点此重试") { requestID = UUID() }
+                }
+                if !tracks.isEmpty {
+                    Button {
+                        if let first = tracks.first { player.play(tracks, at: first, continuous: true) }
+                    } label: {
+                        Label("播放整张专辑", systemImage: "play.fill")
+                            .font(.subheadline.weight(.medium)).padding(.horizontal, 16).padding(.vertical, 9)
+                            .foregroundStyle(Color.white).background(Color.jade, in: Capsule())
+                    }
+                }
+                ForEach(tracks) { song in SongRow(song: song, queue: tracks, search: false) }
+            }.padding(.horizontal, 18).padding(.vertical, 10)
+        }.navigationTitle(album.title).navigationBarTitleDisplayMode(.inline)
+            .task(id: requestID) {
+                failed = false
+                do { tracks = try await Catalog.albumTracks(album) }
+                catch { if !Task.isCancelled { failed = true } }
+            }
     }
 }
