@@ -29,6 +29,16 @@ struct Track: Identifiable, Codable, Hashable {
     }
 }
 
+struct Album: Identifiable, Hashable {
+    let source: Source
+    let key: String
+    var title: String
+    var artist: String
+    var cover = ""
+    var count = 0
+    var id: String { "\(source.rawValue)-album-\(key)" }
+}
+
 struct Playlist: Codable, Identifiable {
     var id = UUID()
     var title: String
