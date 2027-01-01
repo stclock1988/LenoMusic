@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import MediaPlayer
+import UIKit
 import CryptoKit
 
 @MainActor final class PlaybackClock: ObservableObject {
@@ -43,6 +44,9 @@ import CryptoKit
     private var timer: Any?
     private var events: [NSObjectProtocol] = []
     private var noteTask: Task<Void, Never>?
+    private var artwork: MPMediaItemArtwork?
+    private var artworkID = "", artworkFetchingID = ""
+    private var artworkTask: Task<Void, Never>?
 
     init() {
         if let bytes = try? Data(contentsOf: database), let saved = try? JSONDecoder().decode(CollectionData.self, from: bytes) {
@@ -356,10 +360,31 @@ import CryptoKit
 
     private func nowPlaying() {
         guard let song = current else { return }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+        var info: [String: Any] = [
             MPMediaItemPropertyTitle: song.title, MPMediaItemPropertyArtist: song.artist,
             MPMediaItemPropertyPlaybackDuration: duration, MPNowPlayingInfoPropertyElapsedPlaybackTime: clock.seconds,
             MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0
         ]
+        if artworkID == song.id, let artwork {
+            info[MPMediaItemPropertyArtwork] = artwork
+        } else {
+            fetchArtwork(song)
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func fetchArtwork(_ song: Track) {
+        guard artworkFetchingID != song.id, !song.cover.isEmpty, let url = URL(string: song.cover) else { return }
+        artworkFetchingID = song.id
+        artworkTask?.cancel()
+        artworkTask = Task { [weak self] in
+            let image = (try? await URLSession.shared.data(from: url)).flatMap { UIImage(data: $0.0) }
+            guard let self else { return }
+            if self.artworkFetchingID == song.id { self.artworkFetchingID = "" }
+            guard let image, self.current?.id == song.id else { return }
+            self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            self.artworkID = song.id
+            self.nowPlaying()
+        }
     }
 }
