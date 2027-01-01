@@ -41,6 +41,7 @@ struct Root: View {
                     }
                     Button { player.skip(1) } label: { Image(systemName: "forward.end.fill").frame(width: 38, height: 44) }
                 }.padding(.horizontal, 18).padding(.vertical, 8).background(.regularMaterial)
+                    .padding(.bottom, 50)
             }
         }
         .overlay(alignment: .top) { Notice() }
