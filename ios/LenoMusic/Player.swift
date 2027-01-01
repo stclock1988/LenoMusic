@@ -188,6 +188,13 @@ import CryptoKit
         return nil
     }
 
+    func downloadBytes(_ song: Track) -> Int {
+        guard let file = local(song) else { return 0 }
+        return (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+    }
+
+    var downloadsBytes: Int { library.downloads.reduce(0) { $0 + downloadBytes($1) } }
+
     func download(_ song: Track) {
         if downloading.contains(song.id) { return }
         if local(song) != nil { inform("已保存到下载"); return }
