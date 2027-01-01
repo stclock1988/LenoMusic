@@ -202,8 +202,8 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = "5";
-				MARKETING_VERSION = "3.2";
+				CURRENT_PROJECT_VERSION = "6";
+				MARKETING_VERSION = "3.3";
 				INFOPLIST_FILE = "LenoMusic/Info.plist";
 				PRODUCT_BUNDLE_IDENTIFIER = "io.oweninfra.LenoMusic";
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -231,8 +231,8 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = "5";
-				MARKETING_VERSION = "3.2";
+				CURRENT_PROJECT_VERSION = "6";
+				MARKETING_VERSION = "3.3";
 				INFOPLIST_FILE = "LenoMusic/Info.plist";
 				PRODUCT_BUNDLE_IDENTIFIER = "io.oweninfra.LenoMusic";
 				PRODUCT_NAME = "$(TARGET_NAME)";
