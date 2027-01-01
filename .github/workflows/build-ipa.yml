@@ -26,7 +26,7 @@ jobs:
             -target LenoMusic \
             -configuration Release \
             -sdk iphoneos \
-            -derivedDataPath build/DerivedData \
+            SYMROOT="$(pwd)/build/Products" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -35,7 +35,7 @@ jobs:
       - name: Package IPA
         run: |
           set -euo pipefail
-          APP=$(find build/DerivedData/Build/Products -maxdepth 2 -name "LenoMusic.app" -type d | head -1)
+          APP=$(find build/Products -maxdepth 2 -name "LenoMusic.app" -type d | head -1)
           test -n "$APP"
           test -x "$APP/LenoMusic"
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist"
