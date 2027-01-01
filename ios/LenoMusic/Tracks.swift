@@ -27,6 +27,7 @@ struct Tracks: View {
     @State private var renaming = false
     @State private var selection = Set<String>()
     @State private var name = ""
+    @State private var pendingDelete: Track?
     var list: Playlist? { player.library.playlists.first { $0.id == page.listID } }
     var canEdit: Bool { page == .downloads || page.listID != nil }
     var title: String {
@@ -45,11 +46,24 @@ struct Tracks: View {
         case .list: return list?.tracks ?? []
         }
     }
+    private func sizeText(_ bytes: Int) -> String {
+        if bytes >= 1024 * 1024 * 1024 { return String(format: "%.1f GB", Double(bytes) / 1073741824) }
+        if bytes >= 1024 * 1024 { return String(format: "%.1f MB", Double(bytes) / 1048576) }
+        return "\(max(1, bytes / 1024)) KB"
+    }
     var body: some View {
         let rows = songs
         ScrollView {
             LazyVStack(spacing: 16) {
                 if !rows.isEmpty {
+                    if page == .downloads {
+                        HStack {
+                            Text("共 \(rows.count) 首 · 占用 \(sizeText(player.downloadsBytes))")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Text("长按歌曲可删除").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     HStack {
                         if selecting {
                             Button(selection.count == rows.count ? "取消全选" : "全选") {
@@ -78,8 +92,13 @@ struct Tracks: View {
                         } else {
                             SongRow(song: song, queue: rows, search: false)
                                 .contextMenu {
+                                    if page == .downloads {
+                                        Button("删除下载", role: .destructive) { pendingDelete = song }
+                                    } else if page.listID != nil {
+                                        Button("从歌单移除", role: .destructive) { pendingDelete = song }
+                                    }
                                     if canEdit { Button("多选") { selection = [song.id]; selecting = true } }
-                                    Button("下载") { player.download(song) }
+                                    if page != .downloads { Button("下载") { player.download(song) } }
                                 }
                         }
                     }
@@ -105,6 +124,16 @@ struct Tracks: View {
             TextField("名称", text: $name)
             Button("取消", role: .cancel) {}
             Button("保存") { if let id = page.listID { player.rename(id, name) } }.disabled(name.trim.isEmpty)
+        }
+        .confirmationDialog(page == .downloads ? "删除这首已下载歌曲及本地文件？" : "从歌单移除这首歌曲？",
+                            isPresented: Binding(get: { pendingDelete != nil },
+                                                 set: { if !$0 { pendingDelete = nil } }),
+                            titleVisibility: .visible) {
+            Button("确认删除", role: .destructive) {
+                if let song = pendingDelete { player.remove([song.id], from: page.listID) }
+                pendingDelete = nil
+            }
+            Button("取消", role: .cancel) { pendingDelete = nil }
         }
         .confirmationDialog(page == .downloads ? "同时删除所选的本地音频文件？" : "从歌单移除所选歌曲？",
                             isPresented: $deleting, titleVisibility: .visible) {
