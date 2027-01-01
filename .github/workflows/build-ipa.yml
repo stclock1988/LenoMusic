@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ["v*"]
     paths:
       - "ios/**"
       - ".github/workflows/build-ipa.yml"
@@ -59,11 +60,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="ios-ipa"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" LenoMusic.ipa --clobber
-          else
-            gh release create "$TAG" LenoMusic.ipa \
-              --title "LenoMusic iOS unsigned IPA" \
-              --notes "Unsigned IPA built by GitHub Actions from ios/LenoMusic.xcodeproj (Release, iphoneos, CODE_SIGNING_ALLOWED=NO). Sign it with SideStore / AltStore before installing."
+          publish() {
+            if gh release view "$1" >/dev/null 2>&1; then
+              gh release upload "$1" LenoMusic.ipa --clobber
+            else
+              gh release create "$1" LenoMusic.ipa --title "$2" --notes "$3"
+            fi
+          }
+          publish "ios-ipa" "LenoMusic iOS unsigned IPA" "Unsigned IPA built by GitHub Actions. Sign with SideStore / AltStore before installing."
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/}"
+            SHA=$(shasum -a 256 LenoMusic.ipa | cut -d' ' -f1)
+            NOTES=$(cat <<EOF
+          未签名 IPA，SideStore 签名安装，覆盖安装不丢数据。iOS 16+，仅 iPhone。
+
+          本版（基于上游 oweninfra/LenoMusic 3.2 的 fork 增强）：
+          - 修复上游 iOS 源码 6 处多变量 @State 声明无法编译的问题
+          - 锁屏/控制中心 Now Playing 卡片显示封面缩略图
+          - 搜索分页：第一页网易云/酷我/酷狗 100 首、QQ 60 首、音乐库 30 首；拉到底自动加载更多，「加载更多」按钮保留可点
+          - 专辑搜索：歌曲/专辑切换，网易云 + 酷狗双音源，专辑卡片、加载更多、专辑曲目页、整张播放
+          - 下载管理：下载页长按删除单首（连本地文件），顶部显示歌曲数与占用空间，多选批量删除保留
+          - 修复播放时迷你播放条盖住底部标签栏
+
+          SHA-256: $SHA
+          EOF
+          )
+            publish "$VERSION" "LenoMusic iOS $VERSION" "$NOTES"
           fi
