@@ -254,6 +254,7 @@ struct SearchView: View {
                         Button(loadingMore ? "正在加载…" : "加载更多专辑") {
                             Task { await loadMoreAlbums() }
                         }.disabled(loadingMore).padding(.vertical, 6)
+                            .onAppear { Task { await loadMoreAlbums() } }
                     }
                 } else {
                     if !query.isEmpty {
@@ -267,6 +268,7 @@ struct SearchView: View {
                         Button(loadingMore ? "正在加载…" : "加载更多结果") {
                             Task { await loadMore() }
                         }.disabled(loadingMore).padding(.vertical, 6)
+                            .onAppear { Task { await loadMore() } }
                     }
                 }
             }.padding(.horizontal, 18).padding(.vertical, 10)
