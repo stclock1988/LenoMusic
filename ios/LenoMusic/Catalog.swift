@@ -161,6 +161,57 @@ static func search(_ source: Source, _ query: String) async throws -> [Track] {
         return (rows.map { track($0, source) }.unique, hasMore)
     }
 
+    static let albumSources: [Source] = [.net, .kg]
+
+    static func searchAlbums(_ source: Source, _ query: String, page: Int) async throws -> (albums: [Album], hasMore: Bool) {
+        let q = query.q
+        let pageSize = 30
+        var albums: [Album] = []
+        var total = 0
+        switch source {
+        case .net:
+            let result = try await get(net + "api/cloudsearch/pc?type=10&limit=\(pageSize)&offset=\(page * pageSize)&s=" + q)["result"]
+            total = result["albumCount"].int
+            albums = result["albums"].rows.map { row in
+                let pic = row["picUrl"].string
+                return Album(source: source, key: row["id"].string, title: row["name"].string,
+                             artist: row["artist"]["name"].string,
+                             cover: pic.isEmpty ? "" : pic.secure + "?param=600y600",
+                             count: row["size"].int)
+            }
+        case .kg:
+            let data = try await get("https://mobilecdn.kugou.com/api/v3/search/album?format=json&page=\(page + 1)&pagesize=\(pageSize)&showtype=1&keyword=" + q)["data"]
+            total = data["total"].int
+            albums = data["info"].rows.map { row in
+                Album(source: source, key: row["albumid"].string, title: row["albumname"].string,
+                      artist: row["singername"].string,
+                      cover: row["imgurl"].string.secure.replacingOccurrences(of: "{size}", with: "480"),
+                      count: row["songcount"].int)
+            }
+        default: return ([], false)
+        }
+        albums = albums.filter { !$0.key.isEmpty && !$0.title.isEmpty }
+        let loaded = (page + 1) * pageSize
+        return (albums, !albums.isEmpty && (total > 0 ? loaded < total : albums.count >= pageSize))
+    }
+
+    static func albumTracks(_ album: Album) async throws -> [Track] {
+        switch album.source {
+        case .net:
+            let rows = try await get(net + "api/v1/album/" + album.key.q)["songs"].rows
+            return rows.map { track($0, .net) }.unique
+        case .kg:
+            let rows = try await get("https://mobilecdn.kugou.com/api/v3/album/song?format=json&albumid=" + album.key.q + "&page=1&pagesize=100")["data"]["info"].rows
+            return rows.map { row in
+                var song = track(row, .kg)
+                if song.cover.isEmpty { song.cover = album.cover }
+                if song.artist.isEmpty { song.artist = album.artist }
+                return song
+            }.unique
+        default: return []
+        }
+    }
+
     static func verify(_ path: String, _ song: Track) async throws -> Audio {
         var r = try request(path)
         r.setValue("bytes=0-63", forHTTPHeaderField: "Range")
