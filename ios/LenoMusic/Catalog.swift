@@ -116,28 +116,49 @@ enum Catalog {
         }
     }
 
-    static func search(_ source: Source, _ query: String) async throws -> [Track] {
+static func search(_ source: Source, _ query: String) async throws -> [Track] {
+        try await searchPage(source, query, page: 0).tracks
+    }
+
+    static func searchPage(_ source: Source, _ query: String, page: Int) async throws -> (tracks: [Track], hasMore: Bool) {
         let q = query.q
         var rows: [Node]
+        var total = 0
+        var pageSize = 0
         switch source {
         case .net:
-            rows = try await get(net + "api/cloudsearch/pc?type=1&limit=25&offset=0&s=" + q)["result"]["songs"].rows
+            pageSize = 100
+            let result = try await get(net + "api/cloudsearch/pc?type=1&limit=\(pageSize)&offset=\(page * pageSize)&s=" + q)["result"]
+            rows = result["songs"].rows
+            total = result["songCount"].int
         case .kw:
-            rows = try await get(kw + "search/searchMusicBykeyWord?vipver=1&client=kt&ft=music&cluster=0&strategy=2012&encoding=utf8&rformat=json&mobi=1&issubtitle=1&show_copyright_off=1&pn=0&rn=25&all=" + q)["abslist"].rows
+            pageSize = 100
+            let data = try await get(kw + "search/searchMusicBykeyWord?vipver=1&client=kt&ft=music&cluster=0&strategy=2012&encoding=utf8&rformat=json&mobi=1&issubtitle=1&show_copyright_off=1&pn=\(page)&rn=\(pageSize)&all=" + q)
+            rows = data["abslist"].rows
+            total = data["TOTAL"].int
         case .qq:
+            pageSize = 60
             let result = try? await qq("music.search.SearchCgiService", "DoSearchForQQMusicMobile",
-                                       ["query": query, "page_num": 1, "num_per_page": 25, "grp": 1, "highlight": 0, "search_type": 0])
+                                       ["query": query, "page_num": page + 1, "num_per_page": pageSize, "grp": 1, "highlight": 0, "search_type": 0])
             rows = result?["body"]["item_song"].rows ?? []
-            if rows.isEmpty {
+            total = result?["meta"]["sum"].int ?? 0
+            if rows.isEmpty && page == 0 {
                 rows = try await get("https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?format=json&key=" + q)["data"]["song"]["itemlist"].rows
+                return (rows.map { track($0, source) }.unique, false)
             }
         case .kg:
-            rows = try await get("https://mobilecdn.kugou.com/api/v3/search/song?format=json&page=1&pagesize=25&showtype=1&keyword=" + q)["data"]["info"].rows
+            pageSize = 100
+            let data = try await get("https://mobilecdn.kugou.com/api/v3/search/song?format=json&page=\(page + 1)&pagesize=\(pageSize)&showtype=1&keyword=" + q)["data"]
+            rows = data["info"].rows
+            total = data["total"].int
         case .index:
-            rows = try await get(index, form: "types=search&count=15&pages=1&name=" + q).rows
-        case .imported: return []
+            pageSize = 30
+            rows = try await get(index, form: "types=search&count=\(pageSize)&pages=\(page + 1)&name=" + q).rows
+        case .imported: return ([], false)
         }
-        return rows.map { track($0, source) }.unique
+        let loaded = (page + 1) * pageSize
+        let hasMore = !rows.isEmpty && (total > 0 ? loaded < total : rows.count >= pageSize)
+        return (rows.map { track($0, source) }.unique, hasMore)
     }
 
     static func verify(_ path: String, _ song: Track) async throws -> Audio {
