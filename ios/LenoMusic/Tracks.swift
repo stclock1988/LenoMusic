@@ -181,6 +181,9 @@ struct SearchView: View {
     @State private var filter: Source?
     @State private var results: [Source: [Track]] = [:]
     @State private var failed = Set<Source>()
+    @State private var pages: [Source: Int] = [:]
+    @State private var more = Set<Source>()
+    @State private var loadingMore = false
     @State private var requestID = UUID()
     private var rows: [Track] {
         if let filter { return results[filter] ?? [] }
@@ -203,6 +206,11 @@ struct SearchView: View {
                     else if songs.isEmpty { Button("没有找到歌曲，重新搜索") { requestID = UUID() } }
                 }
                 ForEach(songs) { song in SongRow(song: song, queue: songs, search: true) }
+                if canLoadMore {
+                    Button(loadingMore ? "正在加载…" : "加载更多结果") {
+                        Task { await loadMore() }
+                    }.disabled(loadingMore).padding(.vertical, 6)
+                }
             }.padding(.horizontal, 18).padding(.vertical, 10)
         }.navigationTitle("搜索").navigationBarTitleDisplayMode(.inline)
             .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "歌曲或歌手")
@@ -211,17 +219,58 @@ struct SearchView: View {
                 let term = query
                 results.removeAll()
                 failed.removeAll()
+                pages.removeAll()
+                more.removeAll()
                 guard !term.isEmpty else { return }
-                await withTaskGroup(of: (Source, [Track]?).self) { group in
-                    for source in Source.online { group.addTask { (source, try? await Catalog.search(source, term)) } }
-                    for await (source, tracks) in group {
+                await withTaskGroup(of: (Source, [Track]?, Bool).self) { group in
+                    for source in Source.online {
+                        group.addTask {
+                            let page = try? await Catalog.searchPage(source, term, page: 0)
+                            return (source, page?.tracks, page?.hasMore ?? false)
+                        }
+                    }
+                    for await (source, tracks, hasMore) in group {
                         guard !Task.isCancelled else { return }
-                        if let tracks { results[source] = tracks }
-                        else { failed.insert(source) }
+                        if let tracks {
+                            results[source] = tracks
+                            pages[source] = 1
+                            if hasMore { more.insert(source) }
+                        } else { failed.insert(source) }
                     }
                 }
             }
     }
+    private var canLoadMore: Bool {
+        guard !query.isEmpty, results.count + failed.count >= Source.online.count else { return false }
+        if let filter { return more.contains(filter) }
+        return !more.isEmpty
+    }
+
+    private func loadMore() async {
+        guard !loadingMore, canLoadMore else { return }
+        loadingMore = true
+        defer { loadingMore = false }
+        let term = query
+        let targets = filter.map { [$0] } ?? Source.online.filter { more.contains($0) }
+        await withTaskGroup(of: (Source, [Track]?, Bool).self) { group in
+            for source in targets {
+                let page = pages[source] ?? 1
+                group.addTask {
+                    let result = try? await Catalog.searchPage(source, term, page: page)
+                    return (source, result?.tracks, result?.hasMore ?? true)
+                }
+            }
+            for await (source, tracks, hasMore) in group {
+                guard term == query else { return }
+                if let tracks {
+                    results[source] = ((results[source] ?? []) + tracks).unique
+                    pages[source] = (pages[source] ?? 1) + 1
+                    if hasMore && !tracks.isEmpty { more.insert(source) } else { more.remove(source) }
+                }
+            }
+        }
+    }
+
     private func chip(_ source: Source?) -> some View {
         Button(source?.rawValue ?? "全部") { filter = source }
             .font(.subheadline.weight(.medium)).padding(.horizontal, 14).padding(.vertical, 8)
