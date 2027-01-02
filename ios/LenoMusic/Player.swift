@@ -111,6 +111,43 @@ import CryptoKit
         }
     }
 
+func backupFile() -> URL? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(library) else { return nil }
+        let stamp = DateFormatter()
+        stamp.dateFormat = "yyyyMMdd-HHmm"
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LenoMusic-backup-\(stamp.string(from: Date())).json")
+        do { try data.write(to: url, options: .atomic); return url } catch { return nil }
+    }
+
+    func restoreBackup(_ url: URL) {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url),
+              let saved = try? JSONDecoder().decode(CollectionData.self, from: data) else {
+            inform("备份文件无法读取")
+            return
+        }
+        var added = 0, merged = 0
+        for list in saved.playlists {
+            if let i = library.playlists.firstIndex(where: { $0.title == list.title }) {
+                let before = library.playlists[i].tracks.count
+                library.playlists[i].tracks = (library.playlists[i].tracks + list.tracks).unique
+                merged += library.playlists[i].tracks.count - before
+            } else {
+                library.playlists.append(list)
+                added += 1
+            }
+        }
+        library.history = Array((library.history + saved.history).unique.prefix(100))
+        let known = Set(library.downloads.map(\.id))
+        library.downloads += saved.downloads.filter { !known.contains($0.id) && local($0) != nil }
+        save()
+        inform("恢复完成：新增 \(added) 个歌单，合并 \(merged) 首歌曲")
+    }
+
     func create(_ list: Playlist) {
         var copy = list
         let base = list.title.trim.or("导入的歌单")

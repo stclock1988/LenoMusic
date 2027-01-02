@@ -96,6 +96,8 @@ struct LibraryView: View {
     @State private var deleting = false
     @State private var selected = Set<UUID>()
     @State private var name = ""
+    @State private var restoring = false
+    @State private var backupURL: URL?
     private var lists: [Playlist] { player.library.playlists }
 
     var body: some View {
@@ -117,6 +119,13 @@ struct LibraryView: View {
                         Button { name = ""; creating = true } label: { Label("新建", systemImage: "plus") }
                             .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                         Button { importing = true } label: { Label("导入", systemImage: "square.and.arrow.down") }
+                            .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                        Menu {
+                            if let backupURL {
+                                ShareLink(item: backupURL) { Label("导出备份文件", systemImage: "square.and.arrow.up") }
+                            }
+                            Button { restoring = true } label: { Label("从备份恢复", systemImage: "arrow.counterclockwise") }
+                        } label: { Label("备份", systemImage: "externaldrive") }
                             .buttonStyle(.bordered).buttonBorderShape(.capsule)
                     }
                     Spacer()
@@ -158,6 +167,10 @@ struct LibraryView: View {
             Button("删除歌单", role: .destructive) { player.removeLists(selected); selecting = false; selected.removeAll() }
         }
         .sheet(isPresented: $importing) { ImportView(initial: nil) }
+        .fileImporter(isPresented: $restoring, allowedContentTypes: [.json]) { result in
+            if case .success(let url) = result { player.restoreBackup(url) }
+        }
+        .task(id: lists.map { "\($0.id)-\($0.tracks.count)" }.joined()) { backupURL = player.backupFile() }
     }
 
     func playlistRow(_ list: Playlist) -> some View {
